@@ -19,7 +19,8 @@ async function send(order: OrderDocument, subject: string, heading: string, copy
 
   const resend = new Resend(apiKey);
   const { error } = await resend.emails.send({
-    from: process.env.RESEND_FROM || "Bruval Flores <bruval@bakano.ec>",
+    // Se limpian espacios y saltos de línea que a veces quedan al pegar la variable en Vercel.
+    from: process.env.RESEND_FROM?.trim() || "Bruval Flores <team@bruval.ec>",
     to: [customer.email],
     subject,
     headers: { "Idempotency-Key": `${event}/${order.orderNumber}` },
