@@ -1,5 +1,6 @@
 import express, { Application } from "express";
-import { completeOrderDelivery, confirmPayphonePayment, createOrder, getProductBySlug, listProducts, lookupOrders, productsSitemap, relayMetaEvent } from "../controllers/store.controller";
+import { completeOrderDelivery, confirmPayphonePayment, createOrder, getProductBySlug, listProducts, lookupOrders, productsSitemap } from "../controllers/store.controller";
+import { relayMetaEvent } from "../controllers/meta.controller";
 import { createAdminProduct, createAdminUser, deleteAdminProduct, listAdminProducts, listOrders, loginAdmin, updateAdminProduct, uploadAdminProductImage } from "../controllers/admin.controller";
 import { authMiddleware } from "../middlewares/auth.middleware";
 

@@ -8,7 +8,10 @@ import { sendCheckoutStartedEmail, sendDeliveryConfirmedEmail, sendPaymentConfir
 import { resolveOffer } from "../services/offer.service";
 import { optionalRetailPrice, retailPrice } from "../services/pricing.service";
 import { deliveryFeeForZone } from "../services/shipping.service";
-import { META_EVENTS, browserIds, clientInfo, hashPhone, hashValue, sendMetaEvent } from "../services/meta.service";
+import { browserIds } from "../services/meta.service";
+import { inBackground } from "../utils/background";
+import { storeUrl } from "../utils/storeUrl";
+import { sendPurchaseToMeta } from "./meta.controller";
 
 const MINIMUM_DELIVERY_LEAD_MS = 2 * 60 * 60 * 1000;
 
@@ -26,10 +29,6 @@ function publicProduct(product: any) {
     ),
     price: retailPrice(product.price),
   };
-}
-
-function storeUrl() {
-  return (process.env.STORE_URL || "https://bruval.ec").replace(/\/+$/, "");
 }
 
 function validateDeliveryWindow(date: unknown, timeSlot: unknown) {
@@ -146,30 +145,6 @@ export async function productsSitemap(_req: Request, res: Response, next: NextFu
   }
 }
 
-/**
- * Recibe los eventos que el Pixel ya disparó en el navegador y los reenvía a la
- * Conversions API con el mismo event_id (Meta los deduplica). No incluye PII.
- */
-export async function relayMetaEvent(req: Request, res: Response, next: NextFunction) {
-  try {
-    const { eventName, eventId, eventSourceUrl, customData, fbp, fbc } = req.body || {};
-    if (typeof eventName !== "string" || !META_EVENTS.has(eventName)) throw new CustomError("Evento no permitido", 400);
-    if (typeof eventId !== "string" || !/^[\w-]{6,80}$/.test(eventId)) throw new CustomError("Evento inválido", 400);
-
-    res.status(202).json({ accepted: true });
-
-    void sendMetaEvent({
-      eventName,
-      eventId,
-      eventSourceUrl: typeof eventSourceUrl === "string" ? eventSourceUrl.slice(0, 500) : undefined,
-      userData: { ...clientInfo(req), ...browserIds({ fbp, fbc }) },
-      customData: customData && typeof customData === "object" ? customData : undefined,
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
 export async function createOrder(req: Request, res: Response, next: NextFunction) {
   try {
     const { items, customer, delivery, offerId, tracking } = req.body;
@@ -212,7 +187,7 @@ export async function createOrder(req: Request, res: Response, next: NextFunctio
       },
     });
 
-    sendCheckoutStartedEmail(order).catch((error) => console.error("Checkout email failed", error));
+    inBackground(sendCheckoutStartedEmail(order), "Checkout email");
     res.status(201).json({ orderNumber, total, payphone: { token: process.env.PAYPHONE_TOKEN?.trim(), storeId: process.env.PAYPHONE_STORE_ID?.trim() } });
   } catch (error) {
     next(error);
@@ -239,7 +214,7 @@ export async function completeOrderDelivery(req: Request, res: Response, next: N
     const { recipient, address, mapUrl, zone, date, timeSlot, messageCard } = delivery;
     order.delivery = { recipient, address, mapUrl, zone, date, timeSlot, messageCard };
     await order.save();
-    sendDeliveryConfirmedEmail(order).catch((error) => console.error("Delivery email failed", error));
+    inBackground(sendDeliveryConfirmedEmail(order), "Delivery email");
     res.json({ orderNumber: order.orderNumber, delivery: order.delivery });
   } catch (error) {
     next(error);
@@ -274,8 +249,8 @@ export async function confirmPayphonePayment(req: Request, res: Response, next: 
     order.payphone = { transactionId: data.transactionId, authorizationCode: data.authorizationCode, status: data.transactionStatus };
     await order.save();
     if (approved) {
-      sendPaymentConfirmedEmail(order).catch((error) => console.error("Payment email failed", error));
-      void sendPurchaseToMeta(order, req);
+      inBackground(sendPaymentConfirmedEmail(order), "Payment email");
+      inBackground(sendPurchaseToMeta(order, req), "Meta purchase");
     }
 
     res.json({
@@ -287,37 +262,6 @@ export async function confirmPayphonePayment(req: Request, res: Response, next: 
   } catch (error) {
     next(error);
   }
-}
-
-/** Purchase por Conversions API con datos del comprador (hasheados). Mismo event_id que el Pixel. */
-async function sendPurchaseToMeta(order: any, req: Request) {
-  if (order.tracking?.purchaseSent) return;
-  const [firstName, ...rest] = String(order.customer?.name || "").trim().split(/\s+/);
-  await sendMetaEvent({
-    eventName: "Purchase",
-    eventId: order.orderNumber,
-    eventSourceUrl: order.tracking?.eventSourceUrl || `${storeUrl()}/pay-response`,
-    userData: {
-      em: hashValue(order.customer?.email),
-      ph: hashPhone(order.customer?.phone),
-      fn: hashValue(firstName),
-      ln: hashValue(rest.join(" ")),
-      external_id: hashValue(order.orderNumber),
-      fbp: order.tracking?.fbp,
-      fbc: order.tracking?.fbc,
-      ...clientInfo(req),
-    },
-    customData: {
-      currency: "USD",
-      value: order.total,
-      order_id: order.orderNumber,
-      content_type: "product",
-      content_ids: order.items.map((item: any) => item.sku || item.name),
-      contents: order.items.map((item: any) => ({ id: item.sku || item.name, quantity: item.quantity, item_price: item.price })),
-      num_items: order.items.reduce((sum: number, item: any) => sum + item.quantity, 0),
-    },
-  });
-  await Order.updateOne({ _id: order._id }, { $set: { "tracking.purchaseSent": true } }).catch(() => undefined);
 }
 
 export async function lookupOrders(req: Request, res: Response, next: NextFunction) {
