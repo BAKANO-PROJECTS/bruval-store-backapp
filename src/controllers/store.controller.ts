@@ -1,3 +1,5 @@
+import { flushSales } from "../services/sales.service";
+import { giftRanking } from "../services/gifts.service";
 import axios from "axios";
 import { NextFunction, Request, Response } from "express";
 import { CustomError } from "../errors/customError.error";
@@ -122,6 +124,7 @@ export async function getProductBySlug(req: Request, res: Response, next: NextFu
     res.json({
       offer: { active: offer.active, expiresAt: offer.expiresAt },
       product: publicProduct(product),
+      giftOrder: await giftRanking().catch(() => []),
       related: related.map(publicProduct),
     });
   } catch (error) {
@@ -245,19 +248,27 @@ export async function confirmPayphonePayment(req: Request, res: Response, next: 
       { headers: { Authorization: `Bearer ${process.env.PAYPHONE_TOKEN?.trim()}`, "Content-Type": "application/json" }, timeout: 15000 },
     );
     const approved = data.statusCode === 3 && data.transactionStatus === "Approved";
-    order.status = approved ? "paid" : "payment_failed";
-    order.payphone = { transactionId: data.transactionId, authorizationCode: data.authorizationCode, status: data.transactionStatus };
-    await order.save();
-    if (approved) {
-      inBackground(sendPaymentConfirmedEmail(order), "Payment email");
-      inBackground(sendPurchaseToMeta(order, req), "Meta purchase");
+    const payphone = { transactionId: data.transactionId, authorizationCode: data.authorizationCode, status: data.transactionStatus };
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, status: { $ne: "paid" } },
+      { $set: { status: approved ? "paid" : "payment_failed", payphone, ...(approved ? { alertDue: new Date() } : {}) } },
+      { new: true },
+    );
+    // A concurrent callback can already have confirmed this order.
+    const confirmed = updated || await Order.findById(order._id);
+    if (!confirmed) throw new CustomError("Pedido no encontrado", 404);
+    if (updated && approved) {
+      inBackground(flushSales(), "Sale alert");
+      inBackground(sendPaymentConfirmedEmail(updated), "Payment email");
+      inBackground(sendPurchaseToMeta(updated, req), "Meta purchase");
     }
 
+    const paid = confirmed.status === "paid";
     res.json({
-      approved,
-      orderNumber: order.orderNumber,
-      message: approved ? "Pago confirmado" : "El pago no fue aprobado",
-      order: { items: order.items, total: order.total, customer: order.customer, delivery: order.delivery, status: order.status },
+      approved: paid,
+      orderNumber: confirmed.orderNumber,
+      message: paid ? "Pago confirmado" : "El pago no fue aprobado",
+      order: { items: confirmed.items, total: confirmed.total, customer: confirmed.customer, delivery: confirmed.delivery, status: confirmed.status },
     });
   } catch (error) {
     next(error);

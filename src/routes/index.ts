@@ -1,3 +1,5 @@
+import { giftRanking } from "../services/gifts.service";
+import { flushSales } from "../services/sales.service";
 import express, { Application } from "express";
 import { completeOrderDelivery, confirmPayphonePayment, createOrder, getProductBySlug, listProducts, lookupOrders, productsSitemap } from "../controllers/store.controller";
 import { relayMetaEvent } from "../controllers/meta.controller";
@@ -8,6 +10,16 @@ function routerApi(app: Application) {
   const router = express.Router();
   app.use("/api", router);
 
+  router.get("/daily", async (req, res) => {
+    const secret = process.env.CRON_SECRET;
+    if (!secret || req.headers.authorization !== "Bearer " + secret) {
+      res.sendStatus(401);
+      return;
+    }
+    await giftRanking();
+    await flushSales();
+    res.sendStatus(204);
+  });
   router.get("/products", listProducts);
   router.get("/products/sitemap.xml", productsSitemap);
   router.get("/products/:slug", getProductBySlug);

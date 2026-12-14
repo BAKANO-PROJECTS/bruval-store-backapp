@@ -41,6 +41,8 @@ const orderSchema = new Schema(
       enum: ["awaiting_payment", "paid", "payment_failed"],
       default: "awaiting_payment",
     },
+    alertDue: { type: Date, index: true, sparse: true },
+    alertId: String,
     payphone: {
       transactionId: Number,
       authorizationCode: String,
@@ -56,6 +58,8 @@ const orderSchema = new Schema(
   },
   { timestamps: true },
 );
+
+orderSchema.index({ status: 1, createdAt: -1 });
 
 export type OrderDocument = InferSchemaType<typeof orderSchema>;
 export const Order = model("Order", orderSchema);
