@@ -16,8 +16,8 @@ function routerApi(app: Application) {
       res.sendStatus(401);
       return;
     }
-    await giftRanking();
     await flushSales();
+    await giftRanking();
     res.sendStatus(204);
   });
   router.get("/products", listProducts);

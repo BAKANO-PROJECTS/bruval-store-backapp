@@ -258,7 +258,7 @@ export async function confirmPayphonePayment(req: Request, res: Response, next: 
     const confirmed = updated || await Order.findById(order._id);
     if (!confirmed) throw new CustomError("Pedido no encontrado", 404);
     if (updated && approved) {
-      inBackground(flushSales(), "Sale alert");
+      inBackground(flushSales(updated.orderNumber), "Sale alert");
       inBackground(sendPaymentConfirmedEmail(updated), "Payment email");
       inBackground(sendPurchaseToMeta(updated, req), "Meta purchase");
     }

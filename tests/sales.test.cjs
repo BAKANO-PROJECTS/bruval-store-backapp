@@ -69,3 +69,30 @@ test('daily cutoff in Guayaquil and minimum distinct order count', async () => {
   await rank(eight+1);
   assert.deepEqual(times,['2026-12-14T13:00:00.000Z','2026-12-15T13:00:00.000Z']);
 });
+
+test('a new payment takes priority over older failed notifications', async () => {
+  let filter;
+  const flush = load('services/sales.service', 'flushSales', {
+    Order: {findOneAndUpdate: async query => {filter = query; return null;}},
+    process:{env:{RESEND_API_KEY:'test', SALE_ALERT_TO:'a@example.org'}},
+    Resend: class {}
+  });
+  await flush('BRV-NEW');
+  assert.equal(filter.orderNumber, 'BRV-NEW');
+  assert.equal(filter.status, 'paid');
+});
+
+test('scheduled retry continues when an earlier email fails', async () => {
+  const queue = ['older', 'next'].map(orderNumber => ({orderNumber, items:[], total:20}));
+  const sent = [];
+  class Resend {
+    emails = {send: async ({subject}) => subject.endsWith('older') ? {error:true} : {data:{id:'ok'}}};
+  }
+  const flush = load('services/sales.service', 'flushSales', {
+    Order: {findOneAndUpdate: async () => queue.shift(), updateOne: async (_, op) => sent.push(op.$set.alertId)},
+    process:{env:{RESEND_API_KEY:'test', SALE_ALERT_TO:'a@example.org'}},
+    Resend, storeUrl: () => 'https://example.org', setTimeout: fn => fn()
+  });
+  await assert.rejects(flush(), /pending: older/);
+  assert.deepEqual(sent, ['ok']);
+});
